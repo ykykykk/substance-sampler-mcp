@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "substance-sampler-mcp"
+version = "0.1.9"
+description = "MCP bridge for Adobe Substance 3D Sampler"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["mcp>=2.1,<3"]
+
+[project.scripts]
+substance-sampler-mcp = "substance_sampler_mcp.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/substance_sampler_mcp"]

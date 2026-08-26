@@ -1,0 +1,6 @@
+{
+  "port": 9883,
+  "allowed_roots": [
+    "$DOCUMENTS"
+  ]
+}
