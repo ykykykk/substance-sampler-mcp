@@ -90,7 +90,7 @@ class SamplerClient:
         if resolved.suffix.lower() != ".ssa":
             raise BridgeError("INVALID_PATH", "project path must end in .ssa")
         roots = [Path(root).resolve(strict=False) for root in session.get("allowed_roots", [])]
-        if not roots or not any(_is_relative_to(resolved, root) for root in roots):
+        if not roots or not any(resolved.is_relative_to(root) for root in roots):
             raise BridgeError("PATH_DENIED", f"path is outside allowed_roots: {resolved}")
         return str(resolved)
 
@@ -139,11 +139,3 @@ class SamplerClient:
         if response.get("warnings"):
             output["warnings"] = response["warnings"]
         return output
-
-
-def _is_relative_to(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import socket
 import socketserver
 import struct
+import subprocess
 import threading
 import time
 import uuid
@@ -15,7 +17,7 @@ from PySide6 import QtCore, QtQml, QtQuick
 import substance_sampler as ssa
 
 PROTOCOL_VERSION = 1
-PLUGIN_VERSION = "0.1.9"
+PLUGIN_VERSION = "0.1.10"
 MAX_PAYLOAD = 2 * 1024 * 1024
 SOCKET_TIMEOUT = 5.0
 PLUGIN_DIR = Path(__file__).resolve().parent
@@ -70,14 +72,6 @@ def _project_path():
         return ""
 
 
-def _is_relative_to(path, root):
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False
-
-
 def _validate_save_path(raw_path):
     if raw_path.startswith(("\\\\", "//")):
         raise HostError("PATH_DENIED", "UNC paths are disabled")
@@ -88,7 +82,7 @@ def _validate_save_path(raw_path):
     if path.suffix.lower() != ".ssa":
         raise HostError("INVALID_PATH", "project path must end in .ssa")
     roots = [Path(root) for root in SETTINGS["allowed_roots"]]
-    if not roots or not any(_is_relative_to(path, root) for root in roots):
+    if not roots or not any(path.is_relative_to(root) for root in roots):
         raise HostError("PATH_DENIED", "path is outside allowed_roots")
     return path
 
@@ -266,7 +260,6 @@ def _handle(method, params, expected_revision):
     if method == "system.status":
         return {
             "plugin_version": PLUGIN_VERSION,
-            "sampler_api_version": str(getattr(ssa, "__version__", "unknown")),
             "project_path": _project_path(),
             "selected_asset": getattr(asset, "name", None) if asset is not None else None,
             "layer_count": len(layers),
@@ -519,8 +512,26 @@ class RequestHandler(socketserver.StreamRequestHandler):
                 "warnings": [],
             }
         response["duration_ms"] = round((time.monotonic() - started) * 1000)
+        self.wfile.write(_encode_response(response))
+
+
+def _encode_response(response):
+    raw = json.dumps(response, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > MAX_PAYLOAD:
+        response = {
+            "protocol_version": PROTOCOL_VERSION,
+            "id": response.get("id"),
+            "ok": False,
+            "error": {
+                "code": "RESPONSE_TOO_LARGE",
+                "message": "response exceeds 2 MiB; request fewer parameters with identifiers",
+            },
+            "revision": response.get("revision", STATE.revision),
+            "warnings": [],
+            "duration_ms": response.get("duration_ms"),
+        }
         raw = json.dumps(response, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        self.wfile.write(struct.pack(">I", len(raw)) + raw)
+    return struct.pack(">I", len(raw)) + raw
 
 
 class LocalServer(socketserver.ThreadingTCPServer):
@@ -545,14 +556,17 @@ class ServerController:
             return True
         try:
             self.server = LocalServer(("127.0.0.1", SETTINGS["port"]), RequestHandler)
+            self._write_session()
             self.thread = threading.Thread(target=self.server.serve_forever, name="SamplerMCP", daemon=True)
             self.thread.start()
             self.error = ""
-            self._write_session()
             print(f"Sampler MCP listening on 127.0.0.1:{SETTINGS['port']}")
             return True
         except Exception as exc:
+            if self.server is not None:
+                self.server.server_close()
             self.server = None
+            self.thread = None
             self.error = str(exc)
             print(f"Sampler MCP failed to start: {exc}")
             return False
@@ -581,6 +595,7 @@ class ServerController:
         }
         temporary = SESSION_FILE.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        _harden_session_file(temporary)
         os.replace(temporary, SESSION_FILE)
 
     def status(self):
@@ -597,11 +612,45 @@ class ServerController:
         }
 
 
+def _harden_session_file(path):
+    if os.name != "nt":
+        path.chmod(0o600)
+        return
+    flags = subprocess.CREATE_NO_WINDOW
+    identity = subprocess.run(
+        ["whoami", "/user", "/fo", "csv", "/nh"],
+        capture_output=True,
+        text=True,
+        check=True,
+        creationflags=flags,
+    ).stdout
+    match = re.search(r"S-\d-(?:\d+-)+\d+", identity)
+    if match is None:
+        raise RuntimeError("could not determine current Windows user SID")
+    subprocess.run(
+        [
+            "icacls",
+            str(path),
+            "/inheritance:r",
+            "/grant:r",
+            f"*{match.group(0)}:F",
+            "*S-1-5-18:F",
+            "*S-1-5-32-544:F",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        creationflags=flags,
+    )
+
+
 _previous_server = globals().get("SERVER")
 if _previous_server is None:
     SERVER = ServerController()
 else:
     SERVER = _previous_server
+    SERVER.start = ServerController.start.__get__(SERVER)
+    SERVER._write_session = ServerController._write_session.__get__(SERVER)
     if SERVER.server is not None:
         SERVER.server.RequestHandlerClass = RequestHandler
         SERVER.server.get_request = LocalServer.get_request.__get__(SERVER.server)

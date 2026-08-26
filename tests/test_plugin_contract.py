@@ -3,6 +3,8 @@ import json
 import os
 import shutil
 import socket
+import struct
+import subprocess
 import sys
 import tempfile
 import types
@@ -107,8 +109,35 @@ class PluginContractTests(unittest.TestCase):
                 self.assertIs(plugin.SERVER, original_server)
                 self.assertIs(plugin.SERVER.server.RequestHandlerClass, plugin.RequestHandler)
                 self.assertIs(plugin.SERVER.server.get_request.__func__, plugin.LocalServer.get_request)
+                self.assertIs(plugin.SERVER._write_session.__func__, plugin.ServerController._write_session)
 
                 plugin.SOCKET_TIMEOUT = 0.05
+                if os.name == "nt":
+                    acl = subprocess.run(
+                        ["icacls", str(plugin.SESSION_FILE)], capture_output=True, text=True, check=True
+                    ).stdout
+                    self.assertNotIn("CodexSandboxUsers", acl)
+
+                original_max_payload = plugin.MAX_PAYLOAD
+                plugin.MAX_PAYLOAD = 512
+                try:
+                    framed = plugin._encode_response(
+                        {
+                            "protocol_version": 1,
+                            "id": "large",
+                            "ok": True,
+                            "result": {"data": "x" * 2000},
+                            "revision": 1,
+                            "warnings": [],
+                            "duration_ms": 1,
+                        }
+                    )
+                    size = struct.unpack(">I", framed[:4])[0]
+                    limited = json.loads(framed[4 : 4 + size])
+                    self.assertEqual(limited["error"]["code"], "RESPONSE_TOO_LARGE")
+                finally:
+                    plugin.MAX_PAYLOAD = original_max_payload
+
                 with socket.create_connection(plugin.SERVER.server.server_address, timeout=1) as connection:
                     connection.settimeout(1)
                     connection.sendall(b"\x00")

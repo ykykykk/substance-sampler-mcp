@@ -3,16 +3,15 @@ if ($PSVersionTable.PSVersion.Major -lt 7) { throw 'PowerShell 7 or newer is req
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $ErrorActionPreference = 'Stop'
 
-$session = Join-Path $env:LOCALAPPDATA 'SubstanceSamplerMCP\session.json'
-python -c "import mcp, substance_sampler_mcp; print('MCP Python package: OK')"
-if (-not (Test-Path -LiteralPath $session)) {
-    throw "Sampler plugin session not found: $session"
-}
-$state = Get-Content -Raw -LiteralPath $session | ConvertFrom-Json
-$client = [Net.Sockets.TcpClient]::new()
-try {
-    $client.Connect([string]$state.host, [int]$state.port)
-    Write-Output "Sampler plugin: reachable at $($state.host):$($state.port)"
-} finally {
-    $client.Dispose()
-}
+$probe = @'
+import json
+from substance_sampler_mcp import __version__
+from substance_sampler_mcp.bridge import SamplerClient
+
+status = SamplerClient().call("system.status")
+if status.get("plugin_version") != __version__:
+    raise SystemExit(f"version mismatch: MCP {__version__}, plugin {status.get('plugin_version')}")
+print(json.dumps({"mcp_version": __version__, "plugin": status}, ensure_ascii=True, indent=2))
+'@
+python -c $probe
+if ($LASTEXITCODE -ne 0) { throw 'Sampler MCP protocol check failed.' }
