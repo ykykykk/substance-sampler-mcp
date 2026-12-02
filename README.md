@@ -2,16 +2,22 @@
 
 面向 Adobe Substance 3D Sampler 的本地 MCP。外部 MCP 进程只处理工具协议；Sampler 插件通过 `127.0.0.1:9883` 接收长度前缀 JSON，并把所有 `substance_sampler` API 调用切回 UI 主线程。
 
-当前版本针对本机 Sampler 6.0.2（Python 3.11、PySide6），提供：
+当前版本针对本机 Sampler 6.0.2（Python 3.11、PySide6），覆盖其可外部操作的 Python API：
 
-- 宿主状态与能力探测
-- 当前资产、图层和参数读取
+- 宿主状态、枚举目录、等待计算与渲染缓存清理
+- 工程创建、打开、保存、另存为与资产列举/创建/选择/删除
+- 资产名称、元数据、通道、分辨率与材质模型读取，名称/元数据/通道修改
+- 滤镜、材质、纹理生成器、导出预设与材质预设检索
+- 图层插入、替换、删除、展平、通道、混合通道、预设、默认值及图片用途
+- 普通、混合与纹理生成器嵌套参数的读取、修改、重置、暴露和取消暴露
 - 参数补丁预检
 - 多参数原子修改、写后验证与失败回滚
 - 全图层 `$randomseed` 批量设置
-- 保存与受控另存为
+- 图片、通道贴图与资源文件的受控导入
+- PNG/JPG/TGA/TIF/EXR/SBS/SBSAR 材质导出，以及兼容旧流程的 deprecated `Asset.export`
+- 资产/图层不可逆展平和删除操作的显式确认
 
-没有 `execute_python` 工具。
+框架内部的 `run_in_main_thread` 已由插件调度层使用，不单独暴露；没有 `execute_python` 工具。
 
 ## 安装
 
@@ -66,6 +72,8 @@ MCP 客户端以 stdio 启动：
 ```
 
 UNC 路径被拒绝；覆盖现有文件必须显式传入 `confirm_overwrite=true`。
+
+导入源文件和导出目录同样必须位于 `allowed_roots`。贴图导出默认使用 PNG、当前资产分辨率，且不覆盖已有文件；调用 `sampler_list_export_presets` 可查询可用预设。
 
 ## 安全修改流程
 
